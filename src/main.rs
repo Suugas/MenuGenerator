@@ -187,6 +187,10 @@ fn main() -> eframe::Result<()> {
         apercu: None,
         message_apercu: None,
         recherche: String::new(),
+        recherche_tags_imposes: String::new(),
+        recherche_tags_exclus_repas: String::new(),
+        recherche_tags_exclus_global: String::new(),
+        recherche_tags_filtre: String::new(),
         suppression_en_attente: None,
     };
     let mut viewport = egui::ViewportBuilder::default()

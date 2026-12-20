@@ -8,7 +8,7 @@ use crate::fonctions::{
     Config, Partie, add_value, creer_liste_courses, generateMenu, getSumDuration,
     mettre_a_jour_semaines, regenerer_repas, sauvegarder_recettes, saveWeeks,
 };
-use crate::menu::{Ingredient, ListIngredient, Recette, Saison, Tag};
+use crate::menu::{CategorieTag, Ingredient, ListIngredient, Recette, Saison, Tag};
 use crate::schedule::{Day, Week};
 
 // =====================================================================
@@ -438,6 +438,119 @@ fn correspond_recherche(rec: &Recette, mots: &[String]) -> bool {
     mots.iter().all(|mot| texte.contains(mot.as_str()))
 }
 
+// =====================================================================
+//  SELECTION DE TAGS (recherche + regroupement par catégorie)
+// =====================================================================
+
+/// Barre de recherche affichée en haut d'un menu de sélection de tags.
+/// Retourne les mots recherchés en minuscules sans accents.
+fn barre_recherche_tags(ui: &mut egui::Ui, texte: &mut String, largeur: f32) -> Vec<String> {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let larg_champ = if texte.is_empty() {
+            largeur
+        } else {
+            (largeur - 26.0).max(80.0)
+        };
+        ui.add(
+            egui::TextEdit::singleline(texte)
+                .hint_text("Rechercher un tag...")
+                .desired_width(larg_champ),
+        );
+        if !texte.is_empty()
+            && ui
+                .add_sized([22.0, 22.0], egui::Button::new("×"))
+                .on_hover_text("Effacer")
+                .clicked()
+        {
+            texte.clear();
+        }
+    });
+    normaliser(texte)
+        .split_whitespace()
+        .map(|m| m.to_string())
+        .collect()
+}
+
+/// Indique si le nom du tag contient tous les mots recherchés (sans majuscules ni accents).
+fn tag_correspond(tag: Tag, mots: &[String]) -> bool {
+    if mots.is_empty() {
+        return true;
+    }
+    let nom = normaliser(tag.nom());
+    mots.iter().all(|m| nom.contains(m.as_str()))
+}
+
+/// Regroupe les tags donnés selon `CategorieTag::TOUS` (en ignorant les catégories vides).
+fn tags_par_categorie(tags: &[Tag]) -> Vec<(CategorieTag, Vec<Tag>)> {
+    CategorieTag::TOUS
+        .iter()
+        .copied()
+        .filter_map(|cat| {
+            let liste: Vec<Tag> = tags
+                .iter()
+                .copied()
+                .filter(|t| t.categorie() == cat)
+                .collect();
+            if liste.is_empty() {
+                None
+            } else {
+                Some((cat, liste))
+            }
+        })
+        .collect()
+}
+
+/// Affiche une liste de tags regroupés par thème avec une barre de recherche fixe au-dessus.
+/// Pendant une recherche, les catégories contenant des résultats s'ouvrent automatiquement.
+fn afficher_liste_tags_coches<F>(
+    ui: &mut egui::Ui,
+    id_source: &str,
+    recherche: &mut String,
+    tags_disponibles: &[Tag],
+    max_hauteur: f32,
+    mut afficher_tag: F,
+) where
+    F: FnMut(&mut egui::Ui, Tag),
+{
+    let largeur = 230.0;
+    ui.set_min_width(largeur);
+    let mots = barre_recherche_tags(ui, recherche, largeur);
+    let en_recherche = !mots.is_empty();
+    ui.separator();
+
+    let filtres: Vec<Tag> = tags_disponibles
+        .iter()
+        .copied()
+        .filter(|&t| tag_correspond(t, &mots))
+        .collect();
+    let groupes = tags_par_categorie(&filtres);
+
+    egui::ScrollArea::vertical()
+        .id_source(id_source)
+        .max_height(max_hauteur)
+        .show(ui, |ui| {
+            if groupes.is_empty() {
+                ui.label(RichText::new("Aucun tag trouvé.").color(TEXTE_DISCRET));
+                return;
+            }
+            for (cat, liste) in groupes {
+                let titre = RichText::new(format!("{} ({})", cat.nom(), liste.len()))
+                    .strong()
+                    .color(ACCENT);
+                egui::CollapsingHeader::new(titre)
+                    .id_source((id_source, cat.nom()))
+                    .default_open(true)
+                    .open(if en_recherche { Some(true) } else { None })
+                    .show(ui, |ui| {
+                        for tag in liste {
+                            afficher_tag(ui, tag);
+                        }
+                    });
+            }
+        });
+}
+
 /// Bouton avec une icône de poubelle dessinée à la main (aucune police d'icônes nécessaire)
 fn bouton_poubelle(ui: &mut egui::Ui) -> egui::Response {
     let (rect, reponse) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), egui::Sense::click());
@@ -580,6 +693,7 @@ pub struct EtatEdition {
     pub tags: Vec<Tag>,
     pub ingredients: Vec<LigneIngredient>,
     pub instructions: String,
+    pub recherche_tag: String,
     pub erreur: Option<String>,
 }
 impl EtatEdition {
@@ -592,6 +706,7 @@ impl EtatEdition {
             tags: vec![],
             ingredients: vec![LigneIngredient::vide()],
             instructions: String::new(),
+            recherche_tag: String::new(),
             erreur: None,
         }
     }
@@ -621,6 +736,7 @@ impl EtatEdition {
             tags: r.tags.clone(),
             ingredients: lignes,
             instructions: r.recette.replace("\r\n", "\n"),
+            recherche_tag: String::new(),
             erreur: None,
         }
     }
@@ -703,6 +819,11 @@ pub struct MonApp {
     pub message_apercu: Option<String>,
     /// Texte de la barre de recherche de la page Recettes
     pub recherche: String,
+    /// Textes de recherche dans les menus déroulants de sélection de tags
+    pub recherche_tags_imposes: String,
+    pub recherche_tags_exclus_repas: String,
+    pub recherche_tags_exclus_global: String,
+    pub recherche_tags_filtre: String,
     /// Recette (index) dont la suppression attend une confirmation
     pub suppression_en_attente: Option<usize>,
 }
@@ -778,6 +899,15 @@ impl MonApp {
                 }
             });
 
+        // Tags sélectionnables pour ce repas (on retire Dessert, Entrée et les exclusions globales)
+        let tags_repas: Vec<Tag> = Tag::TOUS
+            .iter()
+            .copied()
+            .filter(|t| {
+                *t != Tag::Dessert && *t != Tag::Entree && !self.config.tags_exclus.contains(t)
+            })
+            .collect();
+
         // (le fond est créé avant la fenêtre, donc la fenêtre est dessinée par-dessus)
         egui::Window::new(titre)
             .id(egui::Id::new("fenetre_options_repas"))
@@ -796,57 +926,46 @@ impl MonApp {
                 ui.columns(2, |cols| {
                     cols[0].label(RichText::new("Tags imposés au plat").color(TEXTE_DISCRET));
                     cols[0].menu_button("Imposer des tags", |ui| {
-                        ui.set_min_width(180.0);
-                        egui::ScrollArea::vertical()
-                            .max_height(220.0)
-                            .show(ui, |ui| {
-                                for &tag in Tag::TOUS.iter() {
-                                    // Forcer « Dessert » / « Entrée » ou un tag exclu globalement n'a pas de sens
-                                    if tag == Tag::Dessert
-                                        || tag == Tag::Entree
-                                        || self.config.tags_exclus.contains(&tag)
-                                    {
-                                        continue;
-                                    }
-                                    let mut force =
-                                        self.config.list_tag_force[index].contains(&tag);
-                                    if ui.checkbox(&mut force, tag.nom()).changed() {
-                                        if force {
-                                            self.config.list_tag_force[index].insert(tag);
-                                            self.config.list_tags_exclus[index].remove(&tag);
-                                        } else {
-                                            self.config.list_tag_force[index].remove(&tag);
-                                        }
+                        afficher_liste_tags_coches(
+                            ui,
+                            "tags_imposes_repas",
+                            &mut self.recherche_tags_imposes,
+                            &tags_repas,
+                            240.0,
+                            |ui, tag| {
+                                let mut force = self.config.list_tag_force[index].contains(&tag);
+                                if ui.checkbox(&mut force, tag.nom()).changed() {
+                                    if force {
+                                        self.config.list_tag_force[index].insert(tag);
+                                        self.config.list_tags_exclus[index].remove(&tag);
+                                    } else {
+                                        self.config.list_tag_force[index].remove(&tag);
                                     }
                                 }
-                            });
+                            },
+                        );
                     });
 
                     cols[1].label(RichText::new("Tags exclus pour ce repas").color(TEXTE_DISCRET));
                     cols[1].menu_button("Exclure des tags", |ui| {
-                        ui.set_min_width(180.0);
-                        egui::ScrollArea::vertical()
-                            .max_height(220.0)
-                            .show(ui, |ui| {
-                                for &tag in Tag::TOUS.iter() {
-                                    if tag == Tag::Dessert
-                                        || tag == Tag::Entree
-                                        || self.config.tags_exclus.contains(&tag)
-                                    {
-                                        continue;
-                                    }
-                                    let mut exclu =
-                                        self.config.list_tags_exclus[index].contains(&tag);
-                                    if ui.checkbox(&mut exclu, tag.nom()).changed() {
-                                        if exclu {
-                                            self.config.list_tags_exclus[index].insert(tag);
-                                            self.config.list_tag_force[index].remove(&tag);
-                                        } else {
-                                            self.config.list_tags_exclus[index].remove(&tag);
-                                        }
+                        afficher_liste_tags_coches(
+                            ui,
+                            "tags_exclus_repas",
+                            &mut self.recherche_tags_exclus_repas,
+                            &tags_repas,
+                            240.0,
+                            |ui, tag| {
+                                let mut exclu = self.config.list_tags_exclus[index].contains(&tag);
+                                if ui.checkbox(&mut exclu, tag.nom()).changed() {
+                                    if exclu {
+                                        self.config.list_tags_exclus[index].insert(tag);
+                                        self.config.list_tag_force[index].remove(&tag);
+                                    } else {
+                                        self.config.list_tags_exclus[index].remove(&tag);
                                     }
                                 }
-                            });
+                            },
+                        );
                     });
                 });
 
@@ -960,6 +1079,8 @@ impl MonApp {
 
         if !ouverte || fermer || clic_fond {
             self.options_repas = None;
+            self.recherche_tags_imposes.clear();
+            self.recherche_tags_exclus_repas.clear();
         }
     }
 
@@ -1966,29 +2087,31 @@ impl MonApp {
 
                     ui.horizontal_wrapped(|ui| {
                         ui.menu_button("Exclure des tags", |ui| {
-                            ui.set_min_width(180.0);
-                            egui::ScrollArea::vertical()
-                                .max_height(250.0)
-                                .show(ui, |ui| {
-                                    for &tag in Tag::TOUS.iter() {
-                                        let mut exclu = self.config.tags_exclus.contains(&tag);
-                                        if ui.checkbox(&mut exclu, tag.nom()).changed() {
-                                            if exclu {
-                                                self.config.tags_exclus.insert(tag);
-                                                for force in self.config.list_tag_force.iter_mut() {
-                                                    force.remove(&tag);
-                                                }
-                                                for exclus_repas in
-                                                    self.config.list_tags_exclus.iter_mut()
-                                                {
-                                                    exclus_repas.remove(&tag);
-                                                }
-                                            } else {
-                                                self.config.tags_exclus.remove(&tag);
+                            afficher_liste_tags_coches(
+                                ui,
+                                "tags_exclus_global",
+                                &mut self.recherche_tags_exclus_global,
+                                &Tag::TOUS,
+                                260.0,
+                                |ui, tag| {
+                                    let mut exclu = self.config.tags_exclus.contains(&tag);
+                                    if ui.checkbox(&mut exclu, tag.nom()).changed() {
+                                        if exclu {
+                                            self.config.tags_exclus.insert(tag);
+                                            for force in self.config.list_tag_force.iter_mut() {
+                                                force.remove(&tag);
                                             }
+                                            for exclus_repas in
+                                                self.config.list_tags_exclus.iter_mut()
+                                            {
+                                                exclus_repas.remove(&tag);
+                                            }
+                                        } else {
+                                            self.config.tags_exclus.remove(&tag);
                                         }
                                     }
-                                });
+                                },
+                            );
                         });
 
                         let mut a_retirer: Option<Tag> = None;
@@ -2136,93 +2259,90 @@ impl MonApp {
         // ---- Filtres : tags + durée de préparation ----
         ui.horizontal_wrapped(|ui| {
             ui.menu_button("Filtrer", |ui| {
-                ui.set_min_width(195.0);
+                ui.set_min_width(230.0);
                 ui.label(
                     RichText::new("+ inclure   ·   − exclure")
                         .size(11.5)
                         .color(TEXTE_DISCRET),
                 );
-                ui.separator();
+                afficher_liste_tags_coches(
+                    ui,
+                    "tags_filtre_recettes",
+                    &mut self.recherche_tags_filtre,
+                    &Tag::TOUS,
+                    280.0,
+                    |ui, tag| {
+                        let inclus = self.filtres_tags.contains(&tag);
+                        let exclu = self.filtres_tags_exclus.contains(&tag);
 
-                egui::ScrollArea::vertical()
-                    .max_height(260.0)
-                    .show(ui, |ui| {
-                        for &tag in Tag::TOUS.iter() {
-                            let inclus = self.filtres_tags.contains(&tag);
-                            let exclu = self.filtres_tags_exclus.contains(&tag);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
 
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-
-                                // Bouton d'inclusion (+)
-                                let btn_plus = if inclus {
-                                    egui::Button::new(RichText::new("+").strong().color(SUR_OK))
-                                        .fill(OK)
+                            // Bouton d'inclusion (+)
+                            let btn_plus = if inclus {
+                                egui::Button::new(RichText::new("+").strong().color(SUR_OK))
+                                    .fill(OK)
+                            } else {
+                                egui::Button::new(RichText::new("+").color(TEXTE_DISCRET))
+                            };
+                            if ui
+                                .add_sized([22.0, 22.0], btn_plus)
+                                .on_hover_text("Inclure ce tag")
+                                .clicked()
+                            {
+                                if inclus {
+                                    self.filtres_tags.remove(&tag);
                                 } else {
-                                    egui::Button::new(RichText::new("+").color(TEXTE_DISCRET))
-                                };
-                                if ui
-                                    .add_sized([22.0, 22.0], btn_plus)
-                                    .on_hover_text("Inclure ce tag")
-                                    .clicked()
-                                {
-                                    if inclus {
-                                        self.filtres_tags.remove(&tag);
-                                    } else {
-                                        self.filtres_tags_exclus.remove(&tag);
-                                        self.filtres_tags.insert(tag);
-                                    }
+                                    self.filtres_tags_exclus.remove(&tag);
+                                    self.filtres_tags.insert(tag);
                                 }
+                            }
 
-                                // Bouton d'exclusion (−)
-                                let btn_moins = if exclu {
-                                    egui::Button::new(
-                                        RichText::new("−").strong().color(Color32::WHITE),
-                                    )
+                            // Bouton d'exclusion (−)
+                            let btn_moins = if exclu {
+                                egui::Button::new(RichText::new("−").strong().color(Color32::WHITE))
                                     .fill(KO)
+                            } else {
+                                egui::Button::new(RichText::new("−").color(TEXTE_DISCRET))
+                            };
+                            if ui
+                                .add_sized([22.0, 22.0], btn_moins)
+                                .on_hover_text("Exclure ce tag")
+                                .clicked()
+                            {
+                                if exclu {
+                                    self.filtres_tags_exclus.remove(&tag);
                                 } else {
-                                    egui::Button::new(RichText::new("−").color(TEXTE_DISCRET))
-                                };
-                                if ui
-                                    .add_sized([22.0, 22.0], btn_moins)
-                                    .on_hover_text("Exclure ce tag")
-                                    .clicked()
-                                {
-                                    if exclu {
-                                        self.filtres_tags_exclus.remove(&tag);
-                                    } else {
-                                        self.filtres_tags.remove(&tag);
-                                        self.filtres_tags_exclus.insert(tag);
-                                    }
+                                    self.filtres_tags.remove(&tag);
+                                    self.filtres_tags_exclus.insert(tag);
                                 }
+                            }
 
-                                // Clic sur le nom : bascule l'inclusion
-                                let couleur_nom = if inclus {
-                                    OK
-                                } else if exclu {
-                                    KO
-                                } else {
-                                    TEXTE
-                                };
-                                if ui
-                                    .add(
-                                        egui::Label::new(
-                                            RichText::new(tag.nom()).color(couleur_nom),
-                                        )
+                            // Clic sur le nom : bascule l'inclusion
+                            let couleur_nom = if inclus {
+                                OK
+                            } else if exclu {
+                                KO
+                            } else {
+                                TEXTE
+                            };
+                            if ui
+                                .add(
+                                    egui::Label::new(RichText::new(tag.nom()).color(couleur_nom))
                                         .sense(egui::Sense::click()),
-                                    )
-                                    .clicked()
-                                {
-                                    if inclus {
-                                        self.filtres_tags.remove(&tag);
-                                    } else {
-                                        self.filtres_tags_exclus.remove(&tag);
-                                        self.filtres_tags.insert(tag);
-                                    }
+                                )
+                                .clicked()
+                            {
+                                if inclus {
+                                    self.filtres_tags.remove(&tag);
+                                } else {
+                                    self.filtres_tags_exclus.remove(&tag);
+                                    self.filtres_tags.insert(tag);
                                 }
-                            });
-                        }
-                    });
+                            }
+                        });
+                    },
+                );
             });
 
             ui.separator();
@@ -2553,20 +2673,28 @@ impl MonApp {
                         .filter(|t| !e.tags.contains(t))
                         .collect();
                     ui.menu_button("+ Tag", |ui| {
-                        ui.set_min_width(160.0);
+                        ui.set_min_width(230.0);
                         if disponibles.is_empty() {
                             ui.label("Tous les tags sont déjà ajoutés.");
                         } else {
-                            egui::ScrollArea::vertical()
-                                .max_height(250.0)
-                                .show(ui, |ui| {
-                                    for tag in disponibles {
-                                        if ui.button(tag.nom()).clicked() {
-                                            e.tags.push(tag);
-                                            ui.close_menu();
-                                        }
+                            let mut tag_ajoute: Option<Tag> = None;
+                            afficher_liste_tags_coches(
+                                ui,
+                                "tags_edition_recette",
+                                &mut e.recherche_tag,
+                                &disponibles,
+                                260.0,
+                                |ui, tag| {
+                                    if ui.button(tag.nom()).clicked() {
+                                        tag_ajoute = Some(tag);
                                     }
-                                });
+                                },
+                            );
+                            if let Some(tag) = tag_ajoute {
+                                e.tags.push(tag);
+                                e.recherche_tag.clear();
+                                ui.close_menu();
+                            }
                         }
                     });
                 });

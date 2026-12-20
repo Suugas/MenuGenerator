@@ -6,6 +6,36 @@ use std::{
     fmt::format,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CategorieTag {
+    Ingredients,
+    Ustensile,
+    Evenement,
+    TypePlat,
+    RegimePreparation,
+}
+impl CategorieTag {
+    /// Ordre d'affichage des catégories dans les menus de sélection de tags
+    pub const TOUS: [CategorieTag; 5] = [
+        CategorieTag::Ingredients,
+        CategorieTag::Ustensile,
+        CategorieTag::Evenement,
+        CategorieTag::TypePlat,
+        CategorieTag::RegimePreparation,
+    ];
+
+    /// Nom affiché dans l'interface
+    pub fn nom(&self) -> &'static str {
+        match self {
+            CategorieTag::Ingredients => "Ingrédients",
+            CategorieTag::Ustensile => "Ustensile",
+            CategorieTag::Evenement => "Évènement",
+            CategorieTag::TypePlat => "Type de plat",
+            CategorieTag::RegimePreparation => "Régime & préparation",
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tag {
     Viande,
@@ -42,10 +72,21 @@ pub enum Tag {
     Vapeur,
     Gril,
     SansCuisson,
+    Plat,
+    Volaille,
+    Dinde,
+    FetesAutomnales,
+    FetesHivernales,
+    Paques,
+    FetesEstivales,
+    SaintValentin,
+    Chandeleur,
+    MardiGras,
+    Epiphanie,
 }
 impl Tag {
     /// Tous les tags, dans l'ordre d'affichage (à compléter si tu ajoutes une variante)
-    pub const TOUS: [Tag; 34] = [
+    pub const TOUS: [Tag; 45] = [
         Tag::Viande,
         Tag::Boeuf,
         Tag::Porc,
@@ -80,7 +121,70 @@ impl Tag {
         Tag::Vapeur,
         Tag::Gril,
         Tag::SansCuisson,
+        Tag::Plat,
+        Tag::Volaille,
+        Tag::Dinde,
+        Tag::FetesAutomnales,
+        Tag::FetesHivernales,
+        Tag::Paques,
+        Tag::FetesEstivales,
+        Tag::SaintValentin,
+        Tag::Chandeleur,
+        Tag::MardiGras,
+        Tag::Epiphanie,
     ];
+
+    /// Catégorie (thème) du tag pour le regroupement dans les menus de sélection
+    pub fn categorie(&self) -> CategorieTag {
+        match self {
+            Tag::Viande
+            | Tag::Boeuf
+            | Tag::Porc
+            | Tag::Poulet
+            | Tag::Volaille
+            | Tag::Dinde
+            | Tag::Veau
+            | Tag::Agneau
+            | Tag::Canard
+            | Tag::Gibier
+            | Tag::Lapin
+            | Tag::Abats
+            | Tag::Poisson
+            | Tag::Crustaces
+            | Tag::Pates
+            | Tag::Riz
+            | Tag::Patates
+            | Tag::Legumes
+            | Tag::Oeufs
+            | Tag::Fromage => CategorieTag::Ingredients,
+
+            Tag::Friteuse | Tag::Four | Tag::Vapeur | Tag::Gril | Tag::SansCuisson => {
+                CategorieTag::Ustensile
+            }
+
+            Tag::FetesAutomnales
+            | Tag::FetesHivernales
+            | Tag::FetesEstivales
+            | Tag::Paques
+            | Tag::SaintValentin
+            | Tag::Chandeleur
+            | Tag::MardiGras
+            | Tag::Epiphanie => CategorieTag::Evenement,
+
+            Tag::PetitDej
+            | Tag::Gouter
+            | Tag::Entree
+            | Tag::Plat
+            | Tag::Dessert
+            | Tag::Soupe
+            | Tag::Salade
+            | Tag::Tarte => CategorieTag::TypePlat,
+
+            Tag::Vegetarien | Tag::Halal | Tag::Rapide | Tag::Mijote => {
+                CategorieTag::RegimePreparation
+            }
+        }
+    }
 
     /// Nom affiché dans l'interface
     pub fn nom(&self) -> &'static str {
@@ -119,6 +223,17 @@ impl Tag {
             Tag::Vapeur => "Vapeur",
             Tag::Gril => "Gril",
             Tag::SansCuisson => "Sans cuisson",
+            Tag::Plat => "Plat",
+            Tag::Volaille => "Volaille",
+            Tag::Dinde => "Dinde",
+            Tag::FetesAutomnales => "Fetes Automnales",
+            Tag::FetesHivernales => "Fetes Hivernales",
+            Tag::Paques => "Paques",
+            Tag::FetesEstivales => "Fetes Estivales",
+            Tag::SaintValentin => "Saint Valentin",
+            Tag::Chandeleur => "Chandeleur",
+            Tag::MardiGras => "Mardi Gras",
+            Tag::Epiphanie => "Epiphanie",
         }
     }
 }
